@@ -691,3 +691,55 @@ let
     # Checks that the total stays constant over time.
     @test sol_user[A + 2B] ≈ fill(10.0, length(sol_user.t))
 end
+
+# Checks that `set_conservationlaws` throws errors for invalid input.
+let
+    # Declares the model, and the parameters and laws used to build the invalid inputs.
+    rn = @reaction_network begin
+        (k1, k2), S + E <--> SE
+        k3, SE --> P + E
+    end
+    @unpack S, E, SE, P, k1 = rn
+    @parameters Etot Stot
+    @parameters Etot_def = 10.0
+    @variables X
+    laws = [Etot ~ E + SE, Stot ~ S + SE + P]
+
+    # The system is not complete.
+    rn_incomplete = @network_component begin
+        (k1, k2), S + E <--> SE
+        k3, SE --> P + E
+    end
+    @test_throws ErrorException set_conservationlaws(rn_incomplete, laws)
+    # A law is not an equation.
+    @test_throws ErrorException set_conservationlaws(rn, [E + SE, Stot ~ S + SE + P])
+    # A species on the left-hand side.
+    @test_throws ErrorException set_conservationlaws(rn, [E ~ E + SE, Stot ~ S + SE + P])
+    # Something that isn't a parameter on the left-hand side.
+    @test_throws ErrorException set_conservationlaws(rn, [X ~ E + SE, Stot ~ S + SE + P])
+    # A name already used in the system.
+    @test_throws ErrorException set_conservationlaws(rn, [k1 ~ E + SE, Stot ~ S + SE + P])
+    # The same name used for two laws.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE, Etot ~ S + SE + P])
+    # A constant with a default value.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot_def ~ E + SE, Stot ~ S + SE + P])
+    # Not a plain sum of species.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E * SE, Stot ~ S + SE + P])
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE + 3, Stot ~ S + SE + P])
+    # A coefficient that isn't a whole number.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ 0.5 * E + SE, Stot ~ S + SE + P])
+    # A law that the reactions don't conserve.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ S + E, Stot ~ S + SE + P])
+    # Too few laws.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE])
+    # Laws that aren't independent.
+    @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE, Stot ~ SE + E])
+    # The wrong number of species.
+    @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [E])
+    # Something that isn't a species.
+    @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [E, k1])
+    # The same species twice.
+    @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [E, E])
+    # Species that can't be solved for.
+    @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [S, P])
+end
