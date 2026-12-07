@@ -661,6 +661,23 @@ let
     oprob_user4 = ODEProblem(rn4, u0, tspan, ps; remove_conserved = true)
     sol_user4 = solve(oprob_user4, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
     @test sol_full[sps] ≈ sol_user4[sps]
+
+    # Checks that the user's constants are marked as conserved, like `Γ`.
+    osys = ode_model(rn2; remove_conserved = true)
+    @test Catalyst.isconserved(osys.Etot)
+    @test Catalyst.isconserved(osys.Stot)
+    @test !Catalyst.isconserved(osys.k1)
+
+    # Checks that the constants' values can be given directly instead of being computed from the
+    # initial conditions, in which case the eliminated species are computed from them.
+    u0_tot = [SE => 0.0, P => 0.0]
+    ps_tot = [k1 => 0.1, k2 => 0.5, k3 => 1.0, Etot => 20.0, Stot => 50.0]
+    oprob_tot = ODEProblem(rn2, u0_tot, tspan, ps_tot; remove_conserved = true)
+    sol_tot = solve(oprob_tot, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    @test sol_tot[E][1] ≈ 20.0
+    @test sol_tot[S][1] ≈ 50.0
+    @test sol_tot[E + SE] ≈ fill(20.0, length(sol_tot.t))
+    @test sol_tot[S + SE + P] ≈ fill(50.0, length(sol_tot.t))
 end
 
 # Checks that conservation laws with coefficients other than 1 work, including when solving for
@@ -705,6 +722,7 @@ let
     @variables X
     laws = [Etot ~ E + SE, Stot ~ S + SE + P]
 
+    ## Problems with the system and the constants.
     # The system is not complete.
     rn_incomplete = @network_component begin
         (k1, k2), S + E <--> SE
@@ -723,6 +741,8 @@ let
     @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE, Etot ~ S + SE + P])
     # A constant with a default value.
     @test_throws ErrorException set_conservationlaws(rn, [Etot_def ~ E + SE, Stot ~ S + SE + P])
+
+    ## Problems with the laws.
     # Not a plain sum of species.
     @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E * SE, Stot ~ S + SE + P])
     @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE + 3, Stot ~ S + SE + P])
@@ -734,6 +754,8 @@ let
     @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE])
     # Laws that aren't independent.
     @test_throws ErrorException set_conservationlaws(rn, [Etot ~ E + SE, Stot ~ SE + E])
+
+    ## Problems with `eliminate`.
     # The wrong number of species.
     @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [E])
     # Something that isn't a species.
@@ -742,4 +764,8 @@ let
     @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [E, E])
     # Species that can't be solved for.
     @test_throws ErrorException set_conservationlaws(rn, laws; eliminate = [S, P])
+
+    ## Problems after `set_conservationlaws` has been called.
+    # Systems with user-specified laws can't be saved.
+    @test_throws ErrorException save_reactionsystem("rn_user_laws.jl", set_conservationlaws(rn, laws))
 end
