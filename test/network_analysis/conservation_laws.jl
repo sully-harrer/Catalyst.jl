@@ -606,3 +606,88 @@ let
     @test_broken integ2[:X3] == 3.0
     @test integ2.ps[:Γ][1] == 4.0
 end
+
+### `set_conservationlaws` Tests ###
+
+# Checks `set_conservationlaws` on an enzyme model: that the user's constant names and eliminated
+# species are used, that the original system is unchanged, that simulations match both the full
+# model and the automatic laws, that `eliminate` can be omitted, and that species appearing in
+# the same law can be eliminated together.
+let
+    # Declares the model and sets the user's conservation laws.
+    rn = @reaction_network begin
+        (k1, k2), S + E <--> SE
+        k3, SE --> P + E
+    end
+    @unpack S, E, SE, P, k1, k2, k3 = rn
+    @parameters Etot Stot
+    rn2 = set_conservationlaws(rn, [Etot ~ E + SE, Stot ~ S + SE + P]; eliminate = [E, S])
+
+    # Checks that the new system uses the user's constants and eliminated species.
+    @test string.([eq.lhs for eq in conservationlaw_constants(rn2)]) == ["Etot", "Stot"]
+    @test string.([eq.lhs for eq in conservedequations(rn2)]) == ["E(t)", "S(t)"]
+
+    # Checks that the original system still uses the automatic `Γ` constants.
+    @test all(occursin("Γ", string(eq.lhs)) for eq in conservationlaw_constants(rn))
+
+    # Checks that simulations with the user's laws match the full model and the automatic laws,
+    # and that the totals stay constant.
+    u0 = [S => 50.0, E => 10.0, SE => 0.0, P => 0.0]
+    ps = [k1 => 0.1, k2 => 0.5, k3 => 1.0]
+    tspan = (0.0, 10.0)
+    oprob_full = ODEProblem(rn, u0, tspan, ps)
+    oprob_auto = ODEProblem(rn, u0, tspan, ps; remove_conserved = true)
+    oprob_user = ODEProblem(rn2, u0, tspan, ps; remove_conserved = true)
+    sol_full = solve(oprob_full, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    sol_auto = solve(oprob_auto, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    sol_user = solve(oprob_user, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    sps = species(rn)
+    @test sol_full[sps] ≈ sol_auto[sps] ≈ sol_user[sps]
+    @test sol_user[E + SE] ≈ fill(10.0, length(sol_user.t))
+    @test sol_user[S + SE + P] ≈ fill(50.0, length(sol_user.t))
+
+    # Checks that when `eliminate` is not given, the user's constants are still used, and the
+    # eliminated species are the same as for the automatic laws.
+    rn3 = set_conservationlaws(rn, [Etot ~ E + SE, Stot ~ S + SE + P])
+    @test string.([eq.lhs for eq in conservationlaw_constants(rn3)]) == ["Etot", "Stot"]
+    elim_user = Set(string.([eq.lhs for eq in conservedequations(rn3)]))
+    elim_auto = Set(string.([eq.lhs for eq in conservedequations(rn)]))
+    @test elim_user == elim_auto
+
+    # Checks that species appearing in the same law can be eliminated together (E and SE both
+    # appear in Etot ~ E + SE), and that simulations still match the full model.
+    rn4 = set_conservationlaws(rn, [Etot ~ E + SE, Stot ~ S + SE + P]; eliminate = [E, SE])
+    @test string.([eq.lhs for eq in conservedequations(rn4)]) == ["E(t)", "SE(t)"]
+    oprob_user4 = ODEProblem(rn4, u0, tspan, ps; remove_conserved = true)
+    sol_user4 = solve(oprob_user4, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    @test sol_full[sps] ≈ sol_user4[sps]
+end
+
+# Checks that conservation laws with coefficients other than 1 work, including when solving for
+# the eliminated species gives non-integer coefficients (B = 0.5Atot - 0.5A for Atot ~ A + 2B).
+let
+    # Declares the model and sets the user's conservation law.
+    rn = @reaction_network begin
+        (k1, k2), 2A <--> B
+    end
+    @unpack A, B, k1, k2 = rn
+    @parameters Atot
+    rn2 = set_conservationlaws(rn, [Atot ~ A + 2B]; eliminate = [B])
+
+    # Checks that B is the eliminated species.
+    @test string.([eq.lhs for eq in conservedequations(rn2)]) == ["B(t)"]
+
+    # Simulates the full model and the model with the user's law, and checks they match.
+    u0 = [A => 4.0, B => 3.0]
+    ps = [k1 => 1.0, k2 => 2.0]
+    tspan = (0.0, 10.0)
+    oprob_full = ODEProblem(rn, u0, tspan, ps)
+    oprob_user = ODEProblem(rn2, u0, tspan, ps; remove_conserved = true)
+    sol_full = solve(oprob_full, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    sol_user = solve(oprob_user, Tsit5(); abstol = 1e-8, reltol = 1e-8, saveat = 0.5)
+    sps = species(rn)
+    @test sol_full[sps] ≈ sol_user[sps]
+
+    # Checks that the total stays constant over time.
+    @test sol_user[A + 2B] ≈ fill(10.0, length(sol_user.t))
+end
